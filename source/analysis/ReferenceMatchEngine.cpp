@@ -105,14 +105,22 @@ void ReferenceMatchEngine::runLearn()
     while (tap.pull (discard.data(), (int) discard.size()) > 0) {}   // 이전 Learn에서 남은 샘플을 버림.
     tap.active = true;
 
+    // 우선순위가 낮은 스레드는 10 ms보다 훨씬 오래 잠들 수 있으므로, 깰 때마다 쌓인 샘플을 모두 가져옴.
+    const auto drain = [&]
+    {
+        if (filled < capacity)
+            filled += tap.pull (audio.buffer.getWritePointer (0, filled), capacity - filled);
+        progress = (float) filled / (float) capacity;
+    };
+
     while (learning.load() && ! shouldStop() && filled < capacity)
     {
-        filled += tap.pull (audio.buffer.getWritePointer (0, filled), std::min (8192, capacity - filled));
-        progress = (float) filled / (float) capacity;
+        drain();
         if (filled < capacity)
             wait (10);
     }
     tap.active = false;
+    drain();   // 끝내기 직전에 들어온 샘플까지 씀.
     learning = false;
 
     if (shouldStop())

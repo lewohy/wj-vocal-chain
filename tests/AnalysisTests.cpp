@@ -319,15 +319,19 @@ struct AnalysisTests final : juce::UnitTest
 
             expect (p.engine.startLearning (fs));
             expect (pump ([&] { return p.chain.tap.active.load(); }));
-            for (size_t i = 0; i + 48000 <= 480000; i += 48000)
+            // FIFO보다 작은 4초씩 한꺼번에 넣음. 마지막 묶음은 기다리지 않고 바로 끝내므로, 남은 샘플을 버리면 실패함.
+            constexpr size_t burst = 4 * 48000, total = 3 * burst;
+            for (size_t i = 0; i < total; i += burst)
             {
-                render (p, { dry.begin() + (std::ptrdiff_t) i, dry.begin() + (std::ptrdiff_t) (i + 48000) });
-                juce::Thread::sleep (90);   // FIFO가 비워질 시간을 줌.
+                render (p, { dry.begin() + (std::ptrdiff_t) i, dry.begin() + (std::ptrdiff_t) (i + burst) });
+                const double pushed = (double) (i + burst) / fs;
+                if (i + burst < total)
+                    expect (pump ([&] { return p.engine.getProgress() * ReferenceMatchEngine::maxLearnSeconds > pushed - 0.01; }), "FIFO was not drained");
             }
             p.engine.stopLearning();
             expect (pump ([&] { return p.engine.getSource().has_value(); }), p.engine.getStatus());
             if (const auto learned = p.engine.getSource())
-                expect (learned->durationSeconds > 9.0, "learned " + juce::String (learned->durationSeconds, 1) + " s");
+                expectWithinAbsoluteError (learned->durationSeconds, (double) total / fs, 1.0e-6);
         }
     }
 };
