@@ -1,0 +1,123 @@
+name: Build
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*.*.*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  # 릴리스 빌드는 중간에 취소하지 않음.
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+env:
+  PLUGINVAL_VERSION: v1.0.4
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { preset: windows, runner: windows-2022, pluginval: pluginval_Windows.zip }
+          - { preset: macos, runner: macos-15, pluginval: pluginval_macOS.zip }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read version from tag
+        run: |
+          version=0.0.0
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::태그는 v1.2.3 형식이어야 함: $GITHUB_REF_NAME"
+              exit 1
+            fi
+            version="${GITHUB_REF_NAME#v}"
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Configure
+        run: cmake --preset ${{ matrix.preset }} -DREFVOX_VERSION="$VERSION"
+
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }} --parallel
+
+      - name: Test
+        run: ctest --preset ${{ matrix.preset }}
+
+      - name: Sign ad hoc and check architectures
+        if: runner.os == 'macOS'
+        run: |
+          plugin=build-macos/RefVox_artefacts/Release/VST3/RefVox.vst3
+          codesign --force --deep --sign - "$plugin"
+          codesign --verify --deep --strict "$plugin"
+          lipo "$plugin/Contents/MacOS/RefVox" -verify_arch arm64 x86_64
+
+      - name: Validate with pluginval
+        run: |
+          curl -fsSL --retry 3 -o pluginval.zip "https://github.com/Tracktion/pluginval/releases/download/$PLUGINVAL_VERSION/${{ matrix.pluginval }}"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            7z x -y pluginval.zip > /dev/null
+            pluginval=./pluginval.exe
+          else
+            ditto -x -k pluginval.zip .
+            pluginval=./pluginval.app/Contents/MacOS/pluginval
+          fi
+          "$pluginval" --strictness-level 10 --validate-in-process \
+            --validate "$PWD/build-${{ matrix.preset }}/RefVox_artefacts/Release/VST3/RefVox.vst3"
+
+      - name: Package
+        run: |
+          name="RefVox-$VERSION-${{ matrix.preset }}"
+          mkdir "$name"
+          cp -R "build-${{ matrix.preset }}/RefVox_artefacts/Release/VST3/RefVox.vst3" LICENSE "$name/"
+          cp build-${{ matrix.preset }}/refvox-analyze_artefacts/Release/refvox-analyze* "$name/"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            7z a -tzip "$name.zip" "$name" > /dev/null
+          else
+            ditto -c -k --keepParent "$name" "$name.zip"
+          fi
+          echo "PACKAGE=$name.zip" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: ${{ env.PACKAGE }}
+          archive: false
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: packages
+          merge-multiple: true
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cat > notes.md <<'EOF'
+          ## 설치
+          압축을 풀고 `RefVox.vst3`를 폴더째 복사합니다.
+
+          - **Windows**: `C:\Program Files\Common Files\VST3\`
+          - **macOS** (Intel, Apple Silicon 겸용): `~/Library/Audio/Plug-Ins/VST3/`에 복사한 뒤 터미널에서 `xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/RefVox.vst3`를 실행합니다. 공증되지 않은 빌드라 필요합니다.
+          EOF
+          gh release create "$GITHUB_REF_NAME" packages/*.zip --verify-tag --title "RefVox $GITHUB_REF_NAME" --notes-file notes.md --generate-notes
