@@ -107,6 +107,8 @@ jobs:
         with:
           path: packages
           merge-multiple: true
+          # 기본값이면 배포할 zip까지 풀어 버림.
+          skip-decompress: true
 
       - name: Create release
         env:
