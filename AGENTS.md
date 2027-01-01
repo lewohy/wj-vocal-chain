@@ -1,6 +1,6 @@
 # AGENTS.md
 
-RefVox는 레퍼런스 음원의 믹싱 성향을 맞춰 주는 보컬 체인 VST3 플러그인입니다(JUCE 9, C++20, CMake). 이 문서는 코드를 고칠 때 지켜야 할 규칙을 담습니다. 기능, 폴더 구조, 신호 흐름은 [README.md](README.md)에, DAW 확인 목록은 [docs/testing.md](docs/testing.md)에 있습니다.
+RefVox는 레퍼런스 음원의 믹싱 성향을 맞춰 주는 보컬 체인 VST3 플러그인입니다(JUCE 9, C++20, CMake). 이 문서는 코드를 고칠 때 지켜야 할 규칙을 담습니다. 기능, 폴더 구조, 신호 흐름은 [README.md](README.md)에, DAW 확인 목록은 [docs/testing.md](docs/testing.md)에, 사용자용 설명서는 [docs/manual.md](docs/manual.md)에 있습니다. 화면의 이름이나 동작을 바꾸면 설명서도 고칩니다.
 
 ## 빌드와 테스트
 
